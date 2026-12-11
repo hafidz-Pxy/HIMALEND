@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { isSupabaseConfigured } from './lib/supabaseClient';
 import { fetchAllItems } from './services/itemService';
 import { fetchAllBorrowings } from './services/loanService';
@@ -13,6 +13,30 @@ import ApprovalsPage from './pages/ApprovalsPage';
 import EquipmentModal from './components/modals/EquipmentModal';
 import GuidelinesModal from './components/modals/GuidelinesModal';
 
+function deduplicateBorrowings(list = []) {
+  const seenIds = new Set();
+  const seenSignatures = new Set();
+
+  return list.filter((b) => {
+    if (!b) return false;
+    if (b.id_borrowing && seenIds.has(b.id_borrowing)) return false;
+
+    const signature = [
+      b.id_item,
+      b.id_user,
+      b.tanggal_pinjam,
+      b.rencana_kembali,
+      b.status_peminjaman,
+    ].join('|');
+
+    if (seenSignatures.has(signature)) return false;
+
+    if (b.id_borrowing) seenIds.add(b.id_borrowing);
+    seenSignatures.add(signature);
+    return true;
+  });
+}
+
 export default function App() {
   const [user, setUser] = useState(() => {
     const saved = localStorage.getItem('himalend_user');
@@ -23,12 +47,17 @@ export default function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const [items, setItems] = useState([]);
-  const [borrowings, setBorrowings] = useState([]);
+  const [rawBorrowings, setRawBorrowings] = useState([]);
   const [preselectedItemId, setPreselectedItemId] = useState(null);
 
   const [equipmentModal, setEquipmentModal] = useState({ open: false, item: null });
   const [guidelinesOpen, setGuidelinesOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
+
+  const borrowings = useMemo(
+    () => deduplicateBorrowings(rawBorrowings),
+    [rawBorrowings]
+  );
 
   const showToast = useCallback((message, type = 'info') => {
     const id = Date.now();
@@ -44,8 +73,8 @@ export default function App() {
         fetchAllItems(),
         fetchAllBorrowings(),
       ]);
-      setItems(itemsData);
-      setBorrowings(borrowingsData);
+      setItems(itemsData || []);
+      setRawBorrowings(deduplicateBorrowings(borrowingsData || []));
     } catch (err) {
       showToast('Gagal memuat data dari Supabase: ' + err.message, 'error');
     }
@@ -182,7 +211,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Modals */}
       <EquipmentModal
         open={equipmentModal.open}
         item={equipmentModal.item}
@@ -193,7 +221,6 @@ export default function App() {
 
       <GuidelinesModal open={guidelinesOpen} onClose={() => setGuidelinesOpen(false)} />
 
-      {/* Toast Container */}
       <div className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none">
         {toasts.map((t) => (
           <div

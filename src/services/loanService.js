@@ -25,16 +25,43 @@ export async function fetchAllBorrowings() {
   return data || [];
 }
 
-export async function submitBorrowRequest({ id_user, itemIds, tanggal_pinjam, rencana_kembali, keperluan }) {
+export async function submitBorrowRequest({
+  id_user,
+  itemIds,
+  tanggal_pinjam,
+  rencana_kembali,
+  keperluan,
+}) {
   const { data: selectedItems, error: checkErr } = await supabase
     .from('items')
     .select('id_item, nama_barang, status_ketersediaan')
     .in('id_item', itemIds);
 
   if (checkErr) throw checkErr;
-  const unavailable = selectedItems.find((i) => i.status_ketersediaan !== 'Tersedia');
+
+  const unavailable = selectedItems.find(
+    (i) => i.status_ketersediaan !== 'Tersedia'
+  );
   if (unavailable) {
-    throw new Error(`"${unavailable.nama_barang}" sedang tidak tersedia (${unavailable.status_ketersediaan}).`);
+    throw new Error(
+      `"${unavailable.nama_barang}" sedang tidak tersedia (${unavailable.status_ketersediaan}).`
+    );
+  }
+
+  // Cek apakah sudah ada booking Pending/Approved/Overdue di rentang tanggal yang sama
+  const { data: conflictRows, error: conflictErr } = await supabase
+    .from('borrowings')
+    .select('id_borrowing, id_item, tanggal_pinjam, rencana_kembali')
+    .in('id_item', itemIds)
+    .in('status_peminjaman', ['Pending', 'Approved', 'Overdue'])
+    .lte('tanggal_pinjam', rencana_kembali)
+    .gte('rencana_kembali', tanggal_pinjam);
+
+  if (conflictErr) throw conflictErr;
+  if (conflictRows && conflictRows.length > 0) {
+    throw new Error(
+      `Barang sudah diajukan atau dipinjam pada jadwal ${conflictRows[0].tanggal_pinjam} s/d ${conflictRows[0].rencana_kembali}.`
+    );
   }
 
   const rows = itemIds.map((id_item) => ({
@@ -47,7 +74,12 @@ export async function submitBorrowRequest({ id_user, itemIds, tanggal_pinjam, re
   }));
 
   const { error } = await supabase.from('borrowings').insert(rows);
-  if (error) throw error;
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Pengajuan peminjaman yang sama sudah tercatat.');
+    }
+    throw error;
+  }
 }
 
 export async function approveBorrowing(id_borrowing, id_item, adminId) {
@@ -72,7 +104,11 @@ export async function rejectBorrowing(id_borrowing, adminId) {
   if (error) throw error;
 }
 
-export async function returnBorrowing(id_borrowing, id_item, catatan_kondisi_kembali = 'Baik & lengkap') {
+export async function returnBorrowing(
+  id_borrowing,
+  id_item,
+  catatan_kondisi_kembali = 'Baik & lengkap'
+) {
   const today = new Date().toISOString().split('T')[0];
   const { error: bErr } = await supabase
     .from('borrowings')

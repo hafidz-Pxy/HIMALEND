@@ -1,12 +1,26 @@
-import { useState, useEffect } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { Trash2, Calendar, Package, Plus, CheckCircle2 } from 'lucide-react';
 import { submitBorrowRequest } from '../services/loanService';
 
-export default function MyLoansPage({ user, items, borrowings, preselectedItemId, onClearPreselect, onRefresh, onToast }) {
-  const availableItems = items.filter((i) => i.status_ketersediaan === 'Tersedia');
+export default function MyLoansPage({
+  user,
+  items = [],
+  borrowings = [],
+  preselectedItemId,
+  onClearPreselect,
+  onRefresh,
+  onToast,
+}) {
+  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+
+  const availableItems = useMemo(
+    () => items.filter((i) => i.status_ketersediaan === 'Tersedia'),
+    [items]
+  );
+
   const [pickerId, setPickerId] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
-  const [borrowDate, setBorrowDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [borrowDate, setBorrowDate] = useState(todayStr);
   const [returnDate, setReturnDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 2);
@@ -15,33 +29,59 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
   const [reason, setReason] = useState('');
   const [loading, setLoading] = useState(false);
 
+  // Set default dropdown ke item tersedia pertama jika pickerId kosong
   useEffect(() => {
-    if (preselectedItemId && !selectedIds.includes(preselectedItemId)) {
-      setSelectedIds((prev) => [...prev, preselectedItemId]);
-      onClearPreselect();
+    if (!pickerId && availableItems.length > 0) {
+      setPickerId(String(availableItems[0].id_item));
     }
-  }, [preselectedItemId]);
+  }, [availableItems, pickerId]);
 
-  const myLoans = borrowings.filter((b) => b.id_user === user.id_user);
+  // Tangani item yang diklik dari Overview / Catalog
+  useEffect(() => {
+    if (preselectedItemId) {
+      const targetId = String(preselectedItemId);
+      setSelectedIds((prev) =>
+        prev.some((id) => String(id) === targetId) ? prev : [...prev, preselectedItemId]
+      );
+      if (onClearPreselect) onClearPreselect();
+    }
+  }, [preselectedItemId, onClearPreselect]);
+
+  const myLoans = useMemo(
+    () => borrowings.filter((b) => String(b.id_user) === String(user.id_user)),
+    [borrowings, user.id_user]
+  );
 
   const handleAddItem = () => {
-    const idNum = Number(pickerId || availableItems[0]?.id_item);
-    if (!idNum) return;
-    if (selectedIds.includes(idNum)) {
+    const rawId = pickerId || availableItems[0]?.id_item;
+    if (!rawId) return;
+
+    const matchedItem = availableItems.find(
+      (i) => String(i.id_item) === String(rawId)
+    );
+    const actualId = matchedItem ? matchedItem.id_item : rawId;
+
+    if (selectedIds.some((id) => String(id) === String(actualId))) {
       onToast('Barang tersebut sudah ada di daftar pilihan.', 'error');
       return;
     }
-    setSelectedIds([...selectedIds, idNum]);
+    setSelectedIds((prev) => [...prev, actualId]);
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return; // Kunci langsung mencegah double-submit
+
     if (selectedIds.length === 0) {
       onToast('Pilih minimal 1 barang untuk dipinjam.', 'error');
       return;
     }
     if (returnDate < borrowDate) {
       onToast('Tanggal kembali tidak boleh lebih awal dari tanggal pinjam.', 'error');
+      return;
+    }
+    if (!reason.trim()) {
+      onToast('Isi alasan atau keperluan proyek terlebih dahulu.', 'error');
       return;
     }
 
@@ -52,12 +92,12 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
         itemIds: selectedIds,
         tanggal_pinjam: borrowDate,
         rencana_kembali: returnDate,
-        keperluan: reason,
+        keperluan: reason.trim(),
       });
       onToast('Pengajuan peminjaman berhasil dikirim!');
       setSelectedIds([]);
       setReason('');
-      onRefresh();
+      await onRefresh();
     } catch (err) {
       onToast(err.message || 'Gagal mengajukan peminjaman.', 'error');
     } finally {
@@ -80,7 +120,9 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
   return (
     <section className="fade-in space-y-6">
       <div>
-        <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight text-hima-text">My loans</h1>
+        <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight text-hima-text">
+          My loans
+        </h1>
         <p className="text-[13.5px] text-hima-muted mt-0.5">
           Submit a new borrowing request and track your active items.
         </p>
@@ -91,7 +133,9 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
         <div className="lg:col-span-7 bg-white rounded-2xl p-6 sm:p-7 border border-hima-border shadow-soft">
           <div className="flex items-center justify-between pb-4 mb-5 border-b border-hima-border/70">
             <div>
-              <h2 className="text-[16px] font-bold text-hima-text">Form Peminjaman Barang</h2>
+              <h2 className="text-[16px] font-bold text-hima-text">
+                Form Peminjaman Barang
+              </h2>
               <p className="text-[12px] text-hima-muted mt-0.5">
                 Peminjam: <strong>{user.nama_lengkap}</strong> (NIM: {user.nim})
               </p>
@@ -103,16 +147,26 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <label className="block text-[11.5px] font-bold uppercase tracking-wider text-hima-muted mb-2">
-                PILIH BARANG YANG DIPINJAM <span className="text-hima-dangerText">*</span>
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-[11.5px] font-bold uppercase tracking-wider text-hima-muted">
+                  PILIH BARANG YANG DIPINJAM <span className="text-hima-dangerText">*</span>
+                </label>
+                {selectedIds.length > 0 && (
+                  <span className="text-[11px] font-semibold text-hima-forest">
+                    {selectedIds.length} barang dipilih
+                  </span>
+                )}
+              </div>
+
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <select
                   value={pickerId}
                   onChange={(e) => setPickerId(e.target.value)}
                   className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#FAF9F5] border border-hima-border text-[13px] font-medium text-hima-text focus:outline-none focus:border-hima-forest"
                 >
-                  {availableItems.length === 0 && <option value="">Semua barang sedang dipinjam</option>}
+                  {availableItems.length === 0 && (
+                    <option value="">Semua barang sedang dipinjam</option>
+                  )}
                   {availableItems.map((item) => (
                     <option key={item.id_item} value={item.id_item}>
                       {item.kode_aset} — {item.nama_barang}
@@ -121,31 +175,43 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
                 </select>
                 <button
                   type="button"
+                  disabled={availableItems.length === 0}
                   onClick={handleAddItem}
-                  className="px-4 py-2.5 rounded-xl bg-hima-sagePill hover:bg-hima-sageHover text-hima-forest text-[12.5px] font-semibold transition shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-hima-sagePill hover:bg-hima-sageHover text-hima-forest text-[12.5px] font-semibold transition shrink-0 cursor-pointer disabled:opacity-50"
                 >
-                  + Tambah Barang
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Barang</span>
                 </button>
               </div>
 
               {selectedIds.length > 0 && (
                 <div className="mt-3 space-y-2">
                   {selectedIds.map((id) => {
-                    const eq = items.find((i) => i.id_item === id);
+                    const eq = items.find((i) => String(i.id_item) === String(id));
                     if (!eq) return null;
                     return (
                       <div
                         key={id}
-                        className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-[#FAF9F5] border border-hima-border text-[13px]"
+                        className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#FAF9F5] border border-hima-border text-[13px]"
                       >
-                        <span>
-                          <strong className="text-hima-forest font-mono mr-2">{eq.kode_aset}</strong>
-                          {eq.nama_barang}
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Package className="w-4 h-4 text-hima-forest shrink-0" />
+                          <strong className="text-hima-forest font-mono text-[12px] shrink-0">
+                            {eq.kode_aset}
+                          </strong>
+                          <span className="truncate font-medium text-hima-text">
+                            {eq.nama_barang}
+                          </span>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => setSelectedIds(selectedIds.filter((x) => x !== id))}
-                          className="text-hima-dangerText hover:opacity-75 p-1"
+                          onClick={() =>
+                            setSelectedIds(
+                              selectedIds.filter((x) => String(x) !== String(id))
+                            )
+                          }
+                          className="text-hima-dangerText hover:opacity-75 p-1 cursor-pointer shrink-0"
+                          title="Hapus dari daftar"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -163,8 +229,14 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
                 </label>
                 <input
                   type="date"
+                  min={todayStr}
                   value={borrowDate}
-                  onChange={(e) => setBorrowDate(e.target.value)}
+                  onChange={(e) => {
+                    setBorrowDate(e.target.value);
+                    if (returnDate < e.target.value) {
+                      setReturnDate(e.target.value);
+                    }
+                  }}
                   required
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF9F5] border border-hima-border text-[13px] font-medium text-hima-text focus:outline-none focus:border-hima-forest"
                 />
@@ -175,6 +247,7 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
                 </label>
                 <input
                   type="date"
+                  min={borrowDate}
                   value={returnDate}
                   onChange={(e) => setReturnDate(e.target.value)}
                   required
@@ -185,7 +258,8 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
 
             <div>
               <label className="block text-[11.5px] font-bold uppercase tracking-wider text-hima-muted mb-1.5">
-                ALASAN MEMINJAM / KEPERLUAN PROYEK <span className="text-hima-dangerText">*</span>
+                ALASAN MEMINJAM / KEPERLUAN PROYEK{' '}
+                <span className="text-hima-dangerText">*</span>
               </label>
               <textarea
                 rows={3}
@@ -218,7 +292,9 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-[15px] font-bold text-hima-text">Peminjaman Saya</h3>
-              <p className="text-[12px] text-hima-muted">Riwayat &amp; status peminjaman akun Anda.</p>
+              <p className="text-[12px] text-hima-muted">
+                Riwayat &amp; status peminjaman akun Anda.
+              </p>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-hima-amberBg text-hima-amberText text-[11px] font-semibold">
               {myLoans.length} items
@@ -226,26 +302,57 @@ export default function MyLoansPage({ user, items, borrowings, preselectedItemId
           </div>
 
           {myLoans.length === 0 ? (
-            <p className="text-[12.5px] text-hima-muted py-4">Belum ada riwayat peminjaman.</p>
+            <div className="py-10 text-center border border-dashed border-hima-border rounded-xl">
+              <Package className="w-7 h-7 text-hima-muted mx-auto mb-2 opacity-60" />
+              <p className="text-[13px] font-medium text-hima-text">
+                Belum ada riwayat peminjaman
+              </p>
+              <p className="text-[11.5px] text-hima-muted mt-0.5">
+                Pilih barang di formulir samping untuk mulai meminjam.
+              </p>
+            </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
               {myLoans.map((loan) => (
                 <div
                   key={loan.id_borrowing}
-                  className="p-3.5 rounded-xl bg-[#FAF9F5] border border-hima-border space-y-1.5"
+                  className="p-3.5 rounded-xl bg-[#FAF9F5] border border-hima-border space-y-2 hover:border-[#D5DDD0] transition"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="font-bold text-[13.5px] text-hima-text">
-                      {loan.item?.nama_barang}
+                    <div>
+                      <div className="font-bold text-[13.5px] text-hima-text">
+                        {loan.item?.nama_barang}
+                      </div>
+                      <div className="text-[11px] font-mono text-hima-forest">
+                        {loan.item?.kode_aset}
+                      </div>
                     </div>
-                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${statusBadge(loan.status_peminjaman)}`}>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${statusBadge(
+                        loan.status_peminjaman
+                      )}`}
+                    >
                       {loan.status_peminjaman}
                     </span>
                   </div>
-                  <div className="text-[11.5px] text-hima-muted">
-                    Pinjam: <strong>{loan.tanggal_pinjam}</strong> · Kembali: <strong>{loan.rencana_kembali}</strong>
+
+                  <div className="flex items-center gap-1.5 text-[11.5px] text-hima-muted">
+                    <Calendar className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Pinjam: <strong>{loan.tanggal_pinjam}</strong> · Kembali:{' '}
+                      <strong>{loan.rencana_kembali}</strong>
+                    </span>
                   </div>
+
                   <div className="text-[12px] text-hima-text/80">{loan.keperluan}</div>
+
+                  {loan.status_peminjaman === 'Returned' &&
+                    loan.catatan_kondisi_kembali && (
+                      <div className="pt-1.5 border-t border-hima-border/60 flex items-center gap-1.5 text-[11px] text-hima-forest">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Kondisi kembali: {loan.catatan_kondisi_kembali}</span>
+                      </div>
+                    )}
                 </div>
               ))}
             </div>
